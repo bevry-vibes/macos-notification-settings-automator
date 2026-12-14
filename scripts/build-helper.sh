@@ -8,12 +8,16 @@ PRODUCT="NotificationSettingsHelper"
 ICON="$ROOT/apps/NotificationSettingsHelper/AppIcon.icns"
 
 find_identity() {
-	for candidate in "Aural Code Signing" "NCSettingsHelper Code Signing"; do
-		if security find-identity -v -p codesigning 2>/dev/null | grep -q "$candidate"; then
-			printf '%s\n' "$candidate"
-			return
-		fi
-	done
+	# Created by ../macos-tcc/scripts/make-signing-identity.sh. The verbose
+	# find-identity list omits untrusted self-signed certs, so probe by name.
+	if [ -n "${BEVRY_SIGN_IDENTITY:-}" ]; then
+		printf '%s\n' "$BEVRY_SIGN_IDENTITY"
+		return
+	fi
+	if security find-certificate -c 'Bevry Self-Signing' -p >/dev/null 2>&1; then
+		printf '%s\n' 'Bevry Self-Signing'
+		return
+	fi
 	printf '%s\n' "-"
 }
 

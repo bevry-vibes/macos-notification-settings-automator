@@ -343,13 +343,13 @@ I built a dedicated helper app, `NCSettingsHelper`, for this task. Its permissio
 
 ---
 
-# response: Replacing Aural Code Signing with native Swift
+# response: Replacing Bevry Self-Signing with native Swift
 
 ``` json
 { "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d9d0c943cffd4mPWKMhqYPcpk6", "message": "msg_2631a26bb001h3HxVAc7Kh4P8g", "time": "2026-12-11T03:16:27.989Z" }
 ```
 
-The existing “Aural Code Signing” identity gives us a stable signature, so the permission won’t break on rebuilds. I’ll replace the helper with a native Swift app and sign it with that identity.
+The existing “Bevry Self-Signing” identity gives us a stable signature, so the permission won’t break on rebuilds. I’ll replace the helper with a native Swift app and sign it with that identity.
 
 ---
 
@@ -617,7 +617,7 @@ What is in it:
 
 CI passed on the first run.
 
-The helper is installed at `~/Applications/Notification Settings Helper.app` and signed with `Aural Code Signing`, so it has its own scoped Accessibility grant.
+The helper is installed at `~/Applications/Notification Settings Helper.app` and signed with `Bevry Self-Signing`, so it has its own scoped Accessibility grant.
 
 Still open: the allow-notifications and alert-style bits are not mapped, so `--apply` is intentionally blocked. I stopped the UI sweep when you said you were using the machine. When you are ready, I can continue with the three-beat cue and voice announcement first.
 

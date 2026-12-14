@@ -118,7 +118,7 @@ The helper writes the result atomically. The commands are `trust`, `windows`, `d
 
 `find` searches by text and role. `press` performs `AXPress`. `click` posts a true `CGEvent` mouse click at native screen coordinates. `type` posts Unicode key events.
 
-The helper is signed with a stable identity. The current machine has the `Aural Code Signing` identity. The build script prefers that identity, then a `NCSettingsHelper Code Signing` identity, then ad-hoc signing.
+The helper is signed with the shared `Bevry Self-Signing` identity, created by `../macos-tcc/scripts/make-signing-identity.sh`. The build script uses `BEVRY_SIGN_IDENTITY` when set, then that identity, then ad-hoc signing with a warning.
 
 ## 4. Hard-won lessons and revisions
 
