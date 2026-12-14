@@ -559,7 +559,7 @@ Reciprocity passes (`opencode-opencodego-deepseekv41flash` is reciprocal). I’l
 { "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d9d0c943cffd4mPWKMhqYPcpk6", "message": "msg_2632b9d70001oXP2B2mxR6ohWo", "time": "2026-12-11T03:35:32.496Z" }
 ```
 
-Reciprocity is confirmed. I’ll create `bevry-vibes/macos-notification-settings` with the standard base files, the helper app source, the current preference findings, and a plan.
+Reciprocity is confirmed. I’ll create `bevry-vibes/macos-notification-settings-automator` with the standard base files, the helper app source, the current preference findings, and a plan.
 
 ---
 
@@ -589,7 +589,7 @@ The scaffold passes syntax checks, the helper builds, and the companion is gener
 { "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d9d0c943cffd4mPWKMhqYPcpk6", "message": "msg_263331959001pj3cxV6zf01DuA", "time": "2026-12-11T03:43:42.951Z" }
 ```
 
-The public repo is live at `https://github.com/bevry-vibes/macos-notification-settings`. I’ll check the first CI run and fix any scaffold issues.
+The public repo is live at `https://github.com/bevry-vibes/macos-notification-settings-automator`. I’ll check the first CI run and fix any scaffold issues.
 
 ---
 
@@ -601,7 +601,7 @@ The public repo is live at `https://github.com/bevry-vibes/macos-notification-se
 
 Created and pushed the public repo:
 
-**https://github.com/bevry-vibes/macos-notification-settings**
+**https://github.com/bevry-vibes/macos-notification-settings-automator**
 
 What is in it:
 
@@ -1271,7 +1271,7 @@ The companion is complete and clean. I’ll fix the plan’s companion link, com
 
 The app is finished and pushed:
 
-**https://github.com/bevry-vibes/macos-notification-settings**
+**https://github.com/bevry-vibes/macos-notification-settings-automator**
 
 CI passes. The finished app includes:
 
@@ -1290,7 +1290,7 @@ CI passes. The finished app includes:
 To finish after unlocking:
 
 ```sh
-cd ~/Projects/vibes/macos-notification-settings
+cd ~/Projects/vibes/macos-notification-settings-automator
 python3 scripts/ui-apply.py
 python3 scripts/configure-notifications.py --verify
 ```
@@ -1377,7 +1377,7 @@ The Mac locked again during the pass, so the last 21 apps could not be reached. 
 
 The app is finished and pushed. CI passes.
 
-**https://github.com/bevry-vibes/macos-notification-settings**
+**https://github.com/bevry-vibes/macos-notification-settings-automator**
 
 The UI pass verified 62 of 83 app rows. All 62 were already in the target state. Safari failed to open once. The Mac locked again before the last 21 rows: Screen Sharing through zoom.us.
 
@@ -1386,8 +1386,8 @@ The pass now starts `caffeinate -dimsu` to keep the Mac awake. It stops safely i
 To finish the remaining rows after unlock:
 
 ```sh
-cd ~/Projects/vibes/macos-notification-settings
-caffeinate -dimsu ~/Projects/vibes/automate-apple-shortcuts-automations/.venv/bin/python scripts/ui-apply.py
+cd ~/Projects/vibes/macos-notification-settings-automator
+caffeinate -dimsu ~/Projects/vibes/macos-shortcuts-automator/.venv/bin/python scripts/ui-apply.py
 ```
 
 The pass is idempotent. It reprocesses the list and finishes the remaining rows. Then run:
@@ -1599,7 +1599,7 @@ The full UI pass completed all 81 rows with 0 changes and 0 failures. Every app 
 
 The app is finished and pushed:
 
-**https://github.com/bevry-vibes/macos-notification-settings**
+**https://github.com/bevry-vibes/macos-notification-settings-automator**
 
 CI passes. The final fix keeps resumed passes inside the selected subset and keeps the Mac awake during the pass.
 
@@ -1643,7 +1643,7 @@ The README is now user-facing, and the “Off” explanation is in both README.m
 { "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d9d0c943cffd4mPWKMhqYPcpk6", "message": "msg_263cedf54001nof394ijvjuu1i", "time": "2026-12-11T06:33:51.715Z" }
 ```
 
-Updated and pushed: **https://github.com/bevry-vibes/macos-notification-settings**
+Updated and pushed: **https://github.com/bevry-vibes/macos-notification-settings-automator**
 
 The README is now user-facing:
 
@@ -1685,7 +1685,7 @@ The README now has one license heading: the standard `<!-- LICENSE/ -->` section
 Commit: `ca3bfe3`
 CI: passing
 
-https://github.com/bevry-vibes/macos-notification-settings
+https://github.com/bevry-vibes/macos-notification-settings-automator
 
 ---
 

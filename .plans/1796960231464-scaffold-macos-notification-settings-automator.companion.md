@@ -559,7 +559,7 @@ Reciprocity passes (`opencode-opencodego-deepseekv41flash` is reciprocal). I’l
 { "agent": "opencode-opencodego-deepseekv41flash", "session": "ses_d9d0c943cffd4mPWKMhqYPcpk6", "message": "msg_2632b9d70001oXP2B2mxR6ohWo", "time": "2026-12-11T03:35:32.496Z" }
 ```
 
-Reciprocity is confirmed. I’ll create `bevry-vibes/macos-notification-settings` with the standard base files, the helper app source, the current preference findings, and a plan.
+Reciprocity is confirmed. I’ll create `bevry-vibes/macos-notification-settings-automator` with the standard base files, the helper app source, the current preference findings, and a plan.
 
 ---
 

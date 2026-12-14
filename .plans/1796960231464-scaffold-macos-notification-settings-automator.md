@@ -1,5 +1,5 @@
 * Assisted-by: OpenCode · DeepSeek V4.1 Flash <opencode-opencodego-deepseekv41flash@local>
-* Companion: [1796960231464-scaffold-macos-notification-settings.companion.md](1796960231464-scaffold-macos-notification-settings.companion.md)
+* Companion: [1796960231464-scaffold-macos-notification-settings-automator.companion.md](1796960231464-scaffold-macos-notification-settings-automator.companion.md)
 
 # Scaffold macOS Notification Settings
 
@@ -13,7 +13,7 @@ macOS has no public interface for another app's notification settings. The proje
 
 ## decisions
 
-- The repository is `bevry-vibes/macos-notification-settings` and it is public.
+- The repository is `bevry-vibes/macos-notification-settings-automator` and it is public.
 - The helper app is native Swift with a stable signature.
 - The live store is `group.com.apple.usernoted.plist`. The legacy `com.apple.ncprefs.plist` is not the primary store on macOS 27.
 - The project does not apply changes until the full mapping is known.
