@@ -1,4 +1,4 @@
-# macOS Notification Settings
+# macOS Notification Settings Automator
 
 Set every app on your Mac to quiet, Notification-Centre-only notifications.
 
@@ -16,7 +16,7 @@ The tool sets this target for every app in the Notifications list:
 - Summarise notifications: on.
 - Time Sensitive and Critical alerts: on when the app supports them.
 
-**Status:** tested on macOS 27.2.1 (build 26B131). The full app list was verified with no remaining changes.
+**Status:** tested on macOS 27.3 and 27.2.1. The helper window offers All apps, New apps, and Apps with different settings, matching the CLI modes.
 
 ## quick start
 
@@ -27,7 +27,10 @@ The tool sets this target for every app in the Notifications list:
    scripts/install-helper.sh
    ```
 
-2. Enable Accessibility for `Notification Settings Helper` in System Settings > Privacy & Security > Accessibility. Relaunch the helper after the grant.
+2. Grant System & App Protection Override to `macOS Notification Settings Automator`. Opening the installed app shows a status window with permission steps, notification settings progress, and a What to apply choice (All apps, New apps, or Apps with different settings, matching the CLI modes). Approving while the window is open starts applying All apps automatically; once approved, click Apply changes to run any choice. Closing the window leaves the helper running. On macOS 27.3 or later, open System Settings > Privacy & Security > System & App Protection Override, click +, and choose Recently Requested > macOS Notification Settings Automator (or Choose App…):
+   - The preference-store tools (`--report`, `--apply`, `--verify`) need no grant at all.
+   - For the UI pass, choose Override System Protections. The Notifications pane runs in a separate system extension that Choose Apps cannot select, and UI clicks need the broader grant. Grant it only to this task-specific helper, never to Terminal or Ghostty.
+   On earlier macOS, enable the helper in Privacy & Security > Accessibility. Relaunch the helper after the grant.
 
 3. Apply the target state.
 
@@ -49,7 +52,7 @@ The tool sets this target for every app in the Notifications list:
 
    The UI pass opens every app row. It takes about ten minutes. It plays a cue before it starts and two beeps when it finishes. It keeps the Mac awake and stops if the screen locks.
 
-`--apply` needs no Accessibility grant. The helper and the UI pass need Accessibility.
+`--apply` needs no System & App Protection Override grant. The UI pass needs the override grant.
 
 ## run modes
 
@@ -73,7 +76,7 @@ The divergent scan focuses on visible, fixable apps. Add `--all-stores` to `conf
 
 Add `--dry-run` to print the commands. Add `--quiet` to skip the start and finish cues for an unattended run.
 
-The baseline is stored at `~/Library/Application Support/Notification Settings Helper/state.json`.
+The baseline is stored at `~/Library/Application Support/macOS Notification Settings Automator/state.json`.
 
 ## reading the Settings list
 
@@ -106,20 +109,37 @@ The UI pass supports `--only NAME`, `--from NAME`, `--skip NAMES`, and `--dry-ru
 
 The project has two parts.
 
-1. **Notification Settings Helper** is a native Swift app. It has a scoped Accessibility grant. It exposes a file-based command interface under `/tmp`. It does not open a network listener.
+1. **macOS Notification Settings Automator** is a native Swift app. It runs under the System & App Protection Override grant for the UI pass. Its window shows permission steps, notification settings progress, and a What to apply choice that matches the CLI modes: All apps (`complete`), New apps (`new`), and Apps with different settings (`divergent`). Apply changes runs the chosen mode and shows live progress. The helper exposes a file-based command interface under `/tmp` and does not open a network listener.
 
 2. **`scripts/configure-notifications.py`** writes the legacy boot store and the live `usernoted` cache, restarts `usernoted`, and verifies the known settings. The legacy store is read at startup. The group store is the daemon cache.
 
-`scripts/ui-apply.py` uses the helper to open every app in the Settings list and set the same controls a person would use. It is the authoritative pass for the visible list.
+`scripts/ui-apply.py` uses the helper to open every app in the Settings list and set the same controls a person would use. It is the authoritative pass for the visible list. It opens rows below the fold through accessibility actions and writes live progress for the helper window.
 
-The helper is signed with a stable identity. A stable signature keeps the Accessibility grant valid across rebuilds.
+The helper is signed with a stable identity. A stable signature keeps the System & App Protection Override grant valid across rebuilds. When the helper runs a mode, it uses `run.py` if it can read the live store; otherwise it uses `app-apply.py`, which plans from readable preferences and runs the matching UI pass.
+
+## why both the store apply and the UI pass are required
+
+For most ordinary apps, **the store apply already does the work**. The UI pass exists as an authoritative fallback and verification, not because the store apply cannot set flags.
+
+| | Store apply | UI pass |
+| --- | --- | --- |
+| Mechanism | Writes both notification plists directly and restarts `usernoted` | Drives System Settings through System & App Protection Override |
+| Permissions | No System & App Protection Override grant; the helper needs Files & Folders access to read and write the live store directly | Override System Protections for this task-specific helper |
+| Strong at | Fast bulk updates; no UI; works for new apps | Official editor; handles nonstandard per-app layouts; updates the visible Settings list |
+| Weak at | Undocumented format; some agents re-encode bits after restart; cannot refresh the Settings UI cache | Slow; needs the override grant; cannot enable capabilities the app lacks |
+
+**Why both are in the procedure:** the plist format is undocumented. Some apps use different flag layouts, some system agents rewrite bits after `usernoted` restarts, and the Settings list can remain stale until the official UI writes or resolves it. The UI pass is therefore the authoritative verification and fallback for the visible list.
+
+**What verification showed:** the store apply changed the target bits, but `--verify` still reported 27 remaining mismatches in testing. All were system-managed agents or capability-limited apps such as Chrome, Vivaldi, Shortcuts, iChat, and Control Center agents. The UI pass cannot fix those because their controls are disabled or the system re-encodes them. Without the override grant, the Notifications pane also exposes no app rows to the helper, so the UI pass has nothing to process.
+
+**Practical rule:** the store apply is sufficient for most ordinary apps. Run the UI pass if the visible Settings list still shows wrong labels or you want the authoritative visible-list check. If the list looks correct, the UI pass and override grant are not needed. If the list shows apps as Off after the store apply, the UI pass is the only way to refresh those rows.
 
 ## permissions and safety
 
-- Grant Accessibility only to `Notification Settings Helper`. Do not grant it to a terminal, Ghostty, or OpenCode.
+- Grant System & App Protection Override only to `macOS Notification Settings Automator`. Do not grant it to a terminal, Ghostty, or OpenCode.
 - Before UI automation, play the three-beat cue and announce the action with a voice. Finish with two beeps.
 - Do not run UI automation while the user is using the machine.
-- Backups are stored under `~/Library/Application Support/Notification Settings Helper/backups`.
+- Backups are stored under `~/Library/Application Support/macOS Notification Settings Automator/backups`.
 
 The [say-voice](https://github.com/bevry-vibes/say-voice) tool speaks the action with an installed Siri voice.
 
