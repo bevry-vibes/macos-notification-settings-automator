@@ -2,7 +2,7 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-APP_NAME="Notification Settings Helper"
+APP_NAME="macOS Notification Settings Automator"
 APP="$ROOT/build/$APP_NAME.app"
 PRODUCT="NotificationSettingsHelper"
 ICON="$ROOT/apps/NotificationSettingsHelper/AppIcon.icns"
