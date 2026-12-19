@@ -1,0 +1,45 @@
+name: release
+
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: write
+
+jobs:
+  macos:
+    runs-on: xcode-27
+    env:
+      DEVELOPER_DIR: /Applications/Xcode_27.3.app/Contents/Developer
+    steps:
+      - uses: actions/checkout@v7
+      - name: extract release notes
+        run: |
+          git cat-file -p "$GITHUB_REF_NAME" > tag-object.txt
+          python3 - <<'PY'
+          from pathlib import Path
+          text = Path("tag-object.txt").read_text()
+          body = text.split("\n\n", 1)[1]
+          marker = "\n-----BEGIN SSH SIGNATURE-----"
+          if marker in body:
+              body = body.split(marker, 1)[0]
+          body = body.strip() + "\n"
+          if not body.startswith("## What's changed"):
+              raise SystemExit("release tag is missing notes")
+          Path("release-notes.md").write_text(body)
+          PY
+      - name: build helper
+        run: scripts/build-helper.sh
+      - name: package app
+        run: |
+          cd build
+          ditto -c -k --keepParent "macOS Notification Settings Automator.app" "macOS-Notification-Settings-Automator.zip"
+          shasum -a 256 "macOS-Notification-Settings-Automator.zip" > "macOS-Notification-Settings-Automator.zip.sha256"
+      - uses: softprops/action-gh-release@v3
+        with:
+          name: ${{ github.ref_name }}
+          body_path: release-notes.md
+          files: |
+            build/macOS-Notification-Settings-Automator.zip
+            build/macOS-Notification-Settings-Automator.zip.sha256

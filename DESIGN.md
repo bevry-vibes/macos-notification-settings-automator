@@ -223,6 +223,6 @@ The user is often using the machine. Announce automation with the three-beat cue
 - Determine whether setting the allow bit grants notifications to an app that never requested authorization.
 - Verify the badge bit and the preview and grouping values on more apps.
 - Run the UI pass after each macOS update. Chrome and Shortcuts keep Temporary alerts because macOS disables their style control.
-- Add a release workflow for the signed helper app.
+- Sign and notarise the release artifact with a stable identity.
 - Add a UI verification mode that reads the Settings page for a named app.
 - Generate the transcript companion for the finish plan.
