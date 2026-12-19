@@ -125,7 +125,7 @@ After the target apply, Home has `flags = 0x37881140` in the live store and `0x3
 - `new` scans the stores for bundles that are not in the baseline, applies only those bundles, and runs the UI pass for the new rows.
 - `divergent` scans both stores for visible apps whose known feature bits differ from the target, applies only those bundles, and runs the UI pass for the matching names. It excludes capability-limited bundles (Shortcuts, Chrome, iChat). Add `--all-stores` to the scan to include system agents and capability-limited apps.
 
-The baseline lives in `state.json` as `bundles` and `row_names`. The helper window offers the same three choices as human-readable labels: All apps, New apps, and Apps with different settings. The divergent scan reads the preference stores. The `usernoted` SQLite database stores badges and delivered records, not notification settings. The UI pass opens rows below the fold through accessibility actions, uses short waits with verification and retries, starts `caffeinate`, and stops if the screen locks.
+The baseline lives in `state.json` as `bundles` and `row_names`. The helper window offers the same three choices as human-readable labels: All apps, New apps, and Apps with different settings. The divergent scan reads the preference stores. The `usernoted` SQLite database stores badges and delivered records, not notification settings. The UI pass opens rows below the fold through AX actions, uses short waits with verification and retries, starts `caffeinate`, and stops if the screen locks.
 
 ### helper protocol
 

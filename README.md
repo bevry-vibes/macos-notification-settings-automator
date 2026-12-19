@@ -113,7 +113,7 @@ The project has two parts.
 
 2. **`scripts/configure-notifications.py`** writes the legacy boot store and the live `usernoted` cache, restarts `usernoted`, and verifies the known settings. The legacy store is read at startup. The group store is the daemon cache.
 
-`scripts/ui-apply.py` uses the helper to open every app in the Settings list and set the same controls a person would use. It is the authoritative pass for the visible list. It opens rows below the fold through accessibility actions and writes live progress for the helper window.
+`scripts/ui-apply.py` uses the helper to open every app in the Settings list and set the same controls a person would use. It is the authoritative pass for the visible list. It opens rows below the fold through AX actions and writes live progress for the helper window.
 
 The helper is signed with a stable identity. A stable signature keeps the System & App Protection Override grant valid across rebuilds. When the helper runs a mode, it uses `run.py` if it can read the live store; otherwise it uses `app-apply.py`, which plans from readable preferences and runs the matching UI pass.
 
