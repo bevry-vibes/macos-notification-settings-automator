@@ -1,13 +1,13 @@
 {
-  "originHash" : "a8cd19f5198b7a333fd7ba15d7db45eb27b76cd6fdee36776f1ee4b29152c4ba",
+  "originHash" : "e9f4a4300a6c79555237e6e2508c7f91d1387704902615e918fc907e9fe48403",
   "pins" : [
     {
       "identity" : "macos-tcc",
       "kind" : "remoteSourceControl",
       "location" : "https://github.com/bevry-vibes/macos-tcc",
       "state" : {
-        "revision" : "bd4c1249f7e2f46a853d495a896c7604719e7b5e",
-        "version" : "0.1.2"
+        "revision" : "77b37734b1ee1b31afb6cbcbbdb22d0b5db48999",
+        "version" : "0.2.0"
       }
     }
   ],
