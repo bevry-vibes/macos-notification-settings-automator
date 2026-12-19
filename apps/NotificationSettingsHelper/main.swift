@@ -7,6 +7,7 @@ import MacosTCC
 let CMD = "/tmp/nc_helper_cmd.json"
 let RES = "/tmp/nc_helper_result.json"
 let STATUS = "/tmp/nc_helper_status.json"
+let SETTINGS_BUNDLES = ["com.apple.systempreferences", "com.apple.Notifications-Settings.extension"]
 
 func writeJSON(_ path: String, _ obj: [String: Any]) {
 	do {
@@ -191,9 +192,9 @@ func process(_ c: [String: Any]) -> [String: Any] {
 	let cmd = c["cmd"] as? String ?? ""
 	switch cmd {
 	case "trust":
-		var trusted = MacosTCC.status(.accessibility) == .granted
+		var trusted = MacosTCC.accessibility(targets: SETTINGS_BUNDLES) == .granted
 		if !trusted, (c["prompt"] as? Bool) == true {
-			trusted = MacosTCC.request(.accessibility) == .granted
+			trusted = MacosTCC.requestAccessibility(targets: SETTINGS_BUNDLES) == .granted
 		}
 		return ["ok": true, "trusted": trusted]
 	case "windows", "dump", "find":
@@ -286,20 +287,662 @@ func process(_ c: [String: Any]) -> [String: Any] {
 	}
 }
 
-let initial: [String: Any] = ["pid": ProcessInfo.processInfo.processIdentifier, "trusted": MacosTCC.status(.accessibility) == .granted,
-							  "app": "Notification Settings Helper", "started": Date().timeIntervalSince1970]
+// --- window and application run loop ---
+
+let initial: [String: Any] = ["pid": ProcessInfo.processInfo.processIdentifier, "trusted": MacosTCC.accessibility(targets: SETTINGS_BUNDLES) == .granted,
+							  "app": "macOS Notification Settings Automator", "started": Date().timeIntervalSince1970]
 writeJSON(STATUS, initial)
-var running = true
-while running {
-	if FileManager.default.fileExists(atPath: CMD), let data = try? Data(contentsOf: URL(fileURLWithPath: CMD)),
-	   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
-		try? FileManager.default.removeItem(atPath: CMD)
-		let result = process(obj)
-		if obj["cmd"] as? String == "quit" { running = false }
-		writeJSON(RES, result)
-		writeJSON(STATUS, ["pid": ProcessInfo.processInfo.processIdentifier, "trusted": MacosTCC.status(.accessibility) == .granted,
-						   "last_cmd": obj["cmd"] as? String ?? "", "last_ok": result["ok"] as? Bool ?? false,
-						   "at": Date().timeIntervalSince1970, "app": "Notification Settings Helper"])
+
+@MainActor
+final class AppDelegate: NSObject, NSApplicationDelegate {
+	private let modes = ["complete", "new", "divergent"]
+	private let modeLabels = ["All apps", "New apps", "Apps with different settings"]
+	private let modeDetails = [
+		"Checks every app in System Settings and applies the intended notification settings. Takes about ten minutes.",
+		"Checks only apps added since settings were last applied.",
+		"Checks only apps whose saved notification settings differ from the intended setup.",
+	]
+
+	private var window: NSWindow?
+	private var commandTimer: Timer?
+	private var statusTimer: Timer?
+	private var statusLabel: NSTextField?
+	private var spinner: NSProgressIndicator?
+	private var howHeading: NSTextField?
+	private var steps: NSTextField?
+	private var openButton: NSButton?
+	private var checkButton: NSButton?
+	private var modeHeading: NSTextField?
+	private var modePopup: NSPopUpButton?
+	private var modeDetail: NSTextField?
+	private var settingsSummary: NSTextField?
+	private var progressLabel: NSTextField?
+	private var progressBar: NSProgressIndicator?
+	private var applyButton: NSButton?
+	private var footerLabel: NSTextField?
+	private var uiProcess: Process?
+	private var uiExitStatus: Int32?
+	private var lastRunMode = "complete"
+	private var uiStartedAt: Date?
+	private var uiLaunchError: String?
+	private var wasReady = false
+	private var sawInitialStatus = false
+	private var autoStarted = false
+
+	func applicationDidFinishLaunching(_ notification: Notification) {
+		// Record the per-target request so the helper appears under Recently Requested.
+		_ = MacosTCC.requestAccessibility(targets: SETTINGS_BUNDLES)
+		showWindow()
+		let commandTimer = Timer(timeInterval: 0.15, target: self, selector: #selector(pollCommand), userInfo: nil, repeats: true)
+		RunLoop.main.add(commandTimer, forMode: .common)
+		self.commandTimer = commandTimer
+		let statusTimer = Timer(timeInterval: 1.0, target: self, selector: #selector(refreshStatus), userInfo: nil, repeats: true)
+		RunLoop.main.add(statusTimer, forMode: .common)
+		self.statusTimer = statusTimer
+		refreshStatus()
 	}
-	usleep(150_000)
+
+	func applicationShouldHandleReopen(_ sender: NSApplication, hasVisibleWindows flag: Bool) -> Bool {
+		showWindow()
+		return true
+	}
+
+	func applicationShouldTerminateAfterLastWindowClosed(_ sender: NSApplication) -> Bool {
+		false
+	}
+
+	private func showWindow() {
+		if window == nil {
+			window = makeWindow()
+		}
+		guard let window else { return }
+		window.makeKeyAndOrderFront(nil)
+		NSApp.activate(ignoringOtherApps: true)
+	}
+
+	private func appSupportDir() -> String {
+		let home = FileManager.default.homeDirectoryForCurrentUser.path
+		return "\(home)/Library/Application Support/macOS Notification Settings Automator"
+	}
+
+	private func automatorConfig() -> [String: Any] {
+		let path = appSupportDir() + "/config.json"
+		if let data = FileManager.default.contents(atPath: path),
+		   let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] {
+			return obj
+		}
+		let root = URL(fileURLWithPath: #filePath)
+			.deletingLastPathComponent().deletingLastPathComponent().deletingLastPathComponent().path
+		return [
+			"repo_root": root,
+			"python": "/opt/homebrew/opt/python@3.15/bin/python3.15",
+			"path": "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin",
+		]
+	}
+
+	private func readUIProgress() -> [String: Any]? {
+		let path = appSupportDir() + "/ui-progress.json"
+		guard let data = FileManager.default.contents(atPath: path),
+			  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return nil }
+		return obj
+	}
+
+	private func intField(_ obj: [String: Any], _ key: String) -> Int {
+		(obj[key] as? NSNumber)?.intValue ?? 0
+	}
+
+	private func selectedMode() -> String {
+		let index = modePopup?.indexOfSelectedItem ?? 0
+		return modes.indices.contains(index) ? modes[index] : "complete"
+	}
+
+	@discardableResult
+	private func beginApplying(mode: String) -> Bool {
+		guard overallGranted(), uiProcess == nil else { return false }
+		let config = automatorConfig()
+		let root = config["repo_root"] as? String ?? ""
+		let liveReadable = settingsProgress().live != nil
+		let script = root + (liveReadable ? "/scripts/run.py" : "/scripts/app-apply.py")
+		let python = config["python"] as? String ?? "/opt/homebrew/opt/python@3.15/bin/python3.15"
+		guard FileManager.default.fileExists(atPath: script) else {
+			uiLaunchError = "Couldn't start. Reinstall the helper from its project folder."
+			refreshStatus()
+			return false
+		}
+		try? FileManager.default.removeItem(atPath: appSupportDir() + "/ui-progress.json")
+		let process = Process()
+		process.executableURL = URL(fileURLWithPath: python)
+		process.arguments = [script, "--mode", mode]
+		process.currentDirectoryURL = URL(fileURLWithPath: root)
+		var env = ProcessInfo.processInfo.environment
+		env["PATH"] = config["path"] as? String ?? "/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin:/usr/sbin:/sbin"
+		env["PYTHONUNBUFFERED"] = "1"
+		process.environment = env
+		let logPath = appSupportDir() + "/ui-pass.log"
+		FileManager.default.createFile(atPath: logPath, contents: nil)
+		if let handle = FileHandle(forWritingAtPath: logPath) {
+			try? handle.truncate(atOffset: 0)
+			process.standardOutput = handle
+			process.standardError = handle
+		}
+		process.terminationHandler = { [weak self] proc in
+			DispatchQueue.main.async {
+				guard let self else { return }
+				self.uiProcess = nil
+				self.uiExitStatus = proc.terminationStatus
+				self.refreshStatus()
+			}
+		}
+		lastRunMode = mode
+		uiExitStatus = nil
+		uiLaunchError = nil
+		uiStartedAt = Date()
+		do {
+			try process.run()
+		} catch {
+			uiProcess = nil
+			uiLaunchError = "Couldn't start. Reinstall the helper from its project folder."
+			refreshStatus()
+			return false
+		}
+		uiProcess = process
+		refreshStatus()
+		return true
+	}
+
+	@objc private func applySettingsClicked(_ sender: Any?) {
+		_ = beginApplying(mode: selectedMode())
+	}
+
+	@objc private func modeChanged(_ sender: Any?) {
+		refreshStatus()
+	}
+
+	@objc private func pollCommand() {
+		guard FileManager.default.fileExists(atPath: CMD),
+			  let data = try? Data(contentsOf: URL(fileURLWithPath: CMD)),
+			  let obj = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any] else { return }
+		try? FileManager.default.removeItem(atPath: CMD)
+		let cmd = obj["cmd"] as? String ?? ""
+		let result: [String: Any]
+		if cmd == "apply" || cmd == "ui_start" {
+			let requested = obj["mode"] as? String ?? "complete"
+			let mode = modes.contains(requested) ? requested : "complete"
+			if let popup = modePopup, let index = modes.firstIndex(of: mode) {
+				popup.selectItem(at: index)
+			}
+			let started = beginApplying(mode: mode)
+			result = ["ok": started, "started": started, "running": uiProcess != nil, "mode": mode]
+		} else {
+			result = process(obj)
+		}
+		let quitting = cmd == "quit"
+		writeJSON(RES, result)
+		writeJSON(STATUS, ["pid": ProcessInfo.processInfo.processIdentifier, "trusted": overallGranted(),
+						   "last_cmd": cmd, "last_ok": result["ok"] as? Bool ?? false,
+						   "at": Date().timeIntervalSince1970, "app": "macOS Notification Settings Automator"])
+		if quitting {
+			uiProcess?.terminate()
+			NSApp.terminate(nil)
+			return
+		}
+		refreshStatus()
+	}
+
+	private func overallGranted() -> Bool {
+		MacosTCC.accessibility(targets: SETTINGS_BUNDLES) == .granted
+	}
+
+	private func granted(_ bundle: String) -> Bool {
+		MacosTCC.accessibility(targets: [bundle]) == .granted
+	}
+
+	private func showIndeterminateBar() {
+		progressBar?.isHidden = false
+		progressBar?.stopAnimation(nil)
+		progressBar?.isIndeterminate = true
+		progressBar?.startAnimation(nil)
+	}
+
+	private func showDeterminateBar(_ value: Double) {
+		progressBar?.stopAnimation(nil)
+		progressBar?.isHidden = false
+		progressBar?.isIndeterminate = false
+		progressBar?.minValue = 0
+		progressBar?.maxValue = 1
+		progressBar?.doubleValue = max(0, min(1, value))
+	}
+
+	private func updateRunSection(ready: Bool) {
+		guard ready else {
+			progressLabel?.isHidden = true
+			progressBar?.isHidden = true
+			return
+		}
+		progressLabel?.isHidden = false
+		let running = uiProcess != nil
+		applyButton?.isEnabled = !running
+		modePopup?.isEnabled = !running
+		if running {
+			applyButton?.title = "Applying…"
+			if let p = readUIProgress() {
+				let status = p["status"] as? String ?? ""
+				let total = intField(p, "total")
+				let completed = intField(p, "completed")
+				if status == "running" && total > 0 {
+					let rawCurrent = p["current"] as? String ?? ""
+					let currentName = rawCurrent.split(separator: ",").first.map(String.init)?.trimmingCharacters(in: .whitespaces) ?? ""
+					var text = "Applying settings…  \(completed) of \(total) apps checked"
+					if !currentName.isEmpty { text += "\nCurrent app: \(currentName)" }
+					progressLabel?.stringValue = text
+					progressLabel?.textColor = .labelColor
+					showDeterminateBar(total > 0 ? Double(completed) / Double(total) : 0)
+				} else if status == "done" {
+					progressLabel?.stringValue = "Finishing up…"
+					progressLabel?.textColor = .labelColor
+					showDeterminateBar(1)
+				} else if status == "failed" {
+					progressLabel?.stringValue = "Stopping…"
+					progressLabel?.textColor = .systemOrange
+					progressBar?.isHidden = true
+				} else {
+					progressLabel?.stringValue = "Getting things ready…"
+					progressLabel?.textColor = .systemOrange
+					showIndeterminateBar()
+				}
+			} else {
+				progressLabel?.stringValue = "Getting things ready…"
+				progressLabel?.textColor = .systemOrange
+				showIndeterminateBar()
+			}
+			footerLabel?.stringValue = "Applying settings now. Please don't use the Mac until it finishes."
+			footerLabel?.textColor = .systemOrange
+			return
+		}
+		if let launchError = uiLaunchError {
+			progressLabel?.stringValue = launchError
+			progressLabel?.textColor = .systemRed
+			progressBar?.isHidden = true
+			applyButton?.title = "Try Again"
+			footerLabel?.stringValue = "Nothing was changed. You can try again when you're ready."
+			footerLabel?.textColor = .secondaryLabelColor
+			return
+		}
+		if let p = readUIProgress() {
+			let status = p["status"] as? String ?? ""
+			let changes = intField(p, "changes")
+			let failures = intField(p, "failures")
+			let total = intField(p, "total")
+			let completed = intField(p, "completed")
+			if status == "done" {
+				var message: String
+				if total == 0 && changes == 0 && failures == 0 {
+					switch lastRunMode {
+					case "new":
+						message = "Nothing to do. There are no new apps since the last check."
+					case "divergent":
+						message = "Nothing to do. Every app already matches the intended settings."
+					default:
+						message = "Finished. No changes were needed."
+					}
+				} else if changes == 0 && failures == 0 {
+					message = "Finished. No app settings needed changing."
+				} else if failures == 0 {
+					message = "Finished. \(changes) \(changes == 1 ? "app was" : "apps were") updated."
+				} else {
+					message = "Finished. \(changes) updated; \(failures) couldn't be changed."
+				}
+				if total > 0 { message += "\n\(completed) of \(total) apps checked." }
+				progressLabel?.stringValue = message
+				progressLabel?.textColor = failures == 0 ? .systemGreen : .labelColor
+				showDeterminateBar(1)
+				applyButton?.title = "Apply Again"
+				footerLabel?.stringValue = "Finished. You can close this window."
+			} else if status == "failed" {
+				let raw = p["message"] as? String ?? ""
+				if raw.localizedCaseInsensitiveContains("screen is locked") || raw.localizedCaseInsensitiveContains("screen locked") {
+					progressLabel?.stringValue = "Couldn't finish. The screen was locked.\nUnlock the Mac, then try again."
+				} else {
+					progressLabel?.stringValue = "Couldn't finish. Something went wrong.\nTry again in a moment."
+				}
+				progressLabel?.textColor = .systemRed
+				progressBar?.isHidden = true
+				applyButton?.title = "Try Again"
+				footerLabel?.stringValue = "Nothing was lost. You can try again when you're ready."
+			} else {
+				progressLabel?.stringValue = "The last attempt stopped before finishing.\nClick Apply Again to try again."
+				progressLabel?.textColor = .systemOrange
+				progressBar?.isHidden = true
+				applyButton?.title = "Apply Again"
+				footerLabel?.stringValue = "Closing this window won't stop the helper."
+			}
+			footerLabel?.textColor = .secondaryLabelColor
+		} else if uiExitStatus != nil {
+			let code = uiExitStatus ?? 0
+			if code == 0 {
+				let message: String
+				switch lastRunMode {
+				case "new":
+					message = "Nothing to do. There are no new apps since the last check."
+				case "divergent":
+					message = "Nothing to do. Every app already matches the intended settings."
+				default:
+					message = "Finished. No changes were needed."
+				}
+				progressLabel?.stringValue = message
+				progressLabel?.textColor = .systemGreen
+				applyButton?.title = "Apply Again"
+				footerLabel?.stringValue = "Finished. You can close this window."
+			} else {
+				progressLabel?.stringValue = "Couldn't finish. Something went wrong.\nTry again in a moment."
+				progressLabel?.textColor = .systemRed
+				applyButton?.title = "Try Again"
+				footerLabel?.stringValue = "Nothing was changed. You can try again when you're ready."
+			}
+			progressBar?.isHidden = true
+			footerLabel?.textColor = .secondaryLabelColor
+		} else {
+			progressLabel?.stringValue = "Ready to apply.\nChoose what to apply, then click Apply changes."
+			progressLabel?.textColor = .secondaryLabelColor
+			progressBar?.isHidden = true
+			applyButton?.title = "Apply changes"
+			if selectedMode() == "complete" {
+				footerLabel?.stringValue = "Applying all apps takes about 10 minutes. It plays sound cues before controlling the pointer, so don't use the Mac while it runs."
+			} else {
+				footerLabel?.stringValue = "Only matching apps are checked. It plays sound cues before controlling the pointer, so don't use the Mac while it runs."
+			}
+			footerLabel?.textColor = .secondaryLabelColor
+		}
+	}
+
+	@objc private func refreshStatus() {
+		let overall = overallGranted()
+		let settings = granted("com.apple.systempreferences")
+		if overall {
+			statusLabel?.stringValue = "Permission: Ready. This helper can control System Settings."
+			statusLabel?.textColor = .systemGreen
+			spinner?.stopAnimation(nil)
+			spinner?.isHidden = true
+		} else if settings {
+			statusLabel?.stringValue = "Permission: Almost there. Notifications still needs Override System Protections."
+			statusLabel?.textColor = .systemOrange
+			spinner?.startAnimation(nil)
+			spinner?.isHidden = false
+		} else {
+			statusLabel?.stringValue = "Permission: Needed. Follow the steps below so this helper can control System Settings."
+			statusLabel?.textColor = .systemOrange
+			spinner?.startAnimation(nil)
+			spinner?.isHidden = false
+		}
+		howHeading?.isHidden = overall
+		steps?.isHidden = overall
+		openButton?.isHidden = overall
+		checkButton?.isHidden = overall
+		modeHeading?.isHidden = !overall
+		modePopup?.isHidden = !overall
+		modeDetail?.isHidden = !overall
+		applyButton?.isHidden = !overall
+		updateSettingsSummary()
+		updateModeDetail()
+		updateRunSection(ready: overall)
+		if !overall {
+			footerLabel?.stringValue = "Closing this window won't stop the helper. Open the app again to show this window."
+			footerLabel?.textColor = .secondaryLabelColor
+		}
+		if overall && !wasReady && sawInitialStatus && !autoStarted {
+			autoStarted = true
+			DispatchQueue.main.async { [weak self] in _ = self?.beginApplying(mode: "complete") }
+		}
+		sawInitialStatus = true
+		wasReady = overall
+	}
+
+	private func updateModeDetail() {
+		let index = modePopup?.indexOfSelectedItem ?? 0
+		if modeDetails.indices.contains(index) {
+			modeDetail?.stringValue = modeDetails[index]
+		}
+	}
+
+	private func settingsProgress() -> (live: (checked: Int, atTarget: Int)?, legacy: (checked: Int, atTarget: Int)?, new: Int?) {
+		let home = FileManager.default.homeDirectoryForCurrentUser.path
+		let livePath = "\(home)/Library/Group Containers/group.com.apple.usernoted/Library/Preferences/group.com.apple.usernoted.plist"
+		let legacyPath = "\(home)/Library/Preferences/com.apple.ncprefs.plist"
+		let statePath = "\(home)/Library/Application Support/macOS Notification Settings Automator/state.json"
+		let targetSet: UInt64 = (1 << 25) | (1 << 12)
+		let targetClear: UInt64 = (1 << 0) | (1 << 1) | (1 << 2) | (1 << 3) | (1 << 4) | (1 << 34)
+		let featureMask = targetSet | targetClear | (1 << 26) | (1 << 29)
+		func scan(_ path: String) -> (checked: Int, atTarget: Int, bundles: Set<String>)? {
+			guard let data = FileManager.default.contents(atPath: path),
+				  let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil) as? [String: Any],
+				  let rawApps = plist["apps"] as? [Any] else { return nil }
+			var checked = 0
+			var atTarget = 0
+			var bundles = Set<String>()
+			for raw in rawApps {
+				guard let app = raw as? [String: Any],
+					  let bundle = app["bundle-id"] as? String,
+					  !bundle.isEmpty,
+					  !bundle.hasPrefix("_SYSTEM_CENTER_") else { continue }
+				bundles.insert(bundle)
+				let flags = (app["flags"] as? NSNumber)?.uint64Value ?? 0
+				let auth = (app["auth"] as? NSNumber)?.uint64Value ?? 0
+				let visibility = (app["content_visibility"] as? NSNumber)?.intValue ?? 0
+				let grouping = (app["grouping"] as? NSNumber)?.intValue ?? 0
+				var target = (flags | targetSet) & ~targetClear
+				if auth & (1 << 8) != 0 { target |= (1 << 29) }
+				if auth & (1 << 4) != 0 { target |= (1 << 26) }
+				checked += 1
+				if ((flags ^ target) & featureMask) == 0 && visibility == 0 && grouping == 0 {
+					atTarget += 1
+				}
+			}
+			return (checked, atTarget, bundles)
+		}
+		let live = scan(livePath)
+		let legacy = scan(legacyPath)
+		var newCount: Int?
+		if let data = FileManager.default.contents(atPath: statePath),
+		   let state = (try? JSONSerialization.jsonObject(with: data)) as? [String: Any],
+		   let baseline = state["bundles"] as? [String] {
+			var bundles = Set<String>()
+			if let live { bundles.formUnion(live.bundles) }
+			if let legacy { bundles.formUnion(legacy.bundles) }
+			newCount = bundles.subtracting(Set(baseline)).count
+		}
+		return (live.map { ($0.checked, $0.atTarget) }, legacy.map { ($0.checked, $0.atTarget) }, newCount)
+	}
+
+	private func updateSettingsSummary() {
+		let progress = settingsProgress()
+		var lines: [String] = []
+		if let legacy = progress.legacy {
+			let differences = legacy.checked - legacy.atTarget
+			if differences == 0 {
+				lines.append("\(legacy.checked) of \(legacy.checked) apps match the intended notification settings.")
+			} else {
+				lines.append("\(legacy.atTarget) of \(legacy.checked) apps match the intended settings; \(differences) still differ.")
+			}
+		} else if progress.live == nil {
+			lines.append("Notification settings haven't been checked yet.")
+		}
+		if let new = progress.new {
+			lines.append("New apps since setup: \(new).")
+		} else {
+			lines.append("New apps since setup: not recorded yet.")
+		}
+		if progress.live == nil {
+			lines.append("Live updates need Files & Folders access to Notifications data.")
+		}
+		settingsSummary?.stringValue = lines.joined(separator: "\n")
+		if let legacy = progress.legacy, legacy.checked == legacy.atTarget, (progress.new ?? 0) == 0 {
+			settingsSummary?.textColor = .systemGreen
+		} else {
+			settingsSummary?.textColor = .labelColor
+		}
+	}
+
+	@objc private func openPrivacySecurity() {
+		if let url = URL(string: "x-apple.systempreferences:com.apple.settings.PrivacySecurity.extension") {
+			NSWorkspace.shared.open(url)
+		}
+	}
+
+	@objc private func checkAgain() {
+		refreshStatus()
+	}
+
+	private func makeWindow() -> NSWindow {
+		let width: CGFloat = 560
+		let height: CGFloat = 610
+		let window = NSWindow(
+			contentRect: NSRect(x: 0, y: 0, width: width, height: height),
+			styleMask: [.titled, .closable, .miniaturizable],
+			backing: .buffered,
+			defer: false
+		)
+		window.title = "macOS Notification Settings Automator"
+		window.isReleasedWhenClosed = false
+		window.center()
+		let content = NSView(frame: NSRect(x: 0, y: 0, width: width, height: height))
+
+		let title = NSTextField(labelWithString: "macOS Notification Settings Automator")
+		title.font = .systemFont(ofSize: 19, weight: .semibold)
+		title.frame = NSRect(x: 24, y: 562, width: width - 48, height: 26)
+		content.addSubview(title)
+
+		let subtitle = NSTextField(wrappingLabelWithString: "Keeps notification settings consistent across the apps on this Mac.")
+		subtitle.font = .systemFont(ofSize: 13)
+		subtitle.textColor = .secondaryLabelColor
+		subtitle.frame = NSRect(x: 24, y: 522, width: width - 48, height: 34)
+		content.addSubview(subtitle)
+
+		let status = NSTextField(wrappingLabelWithString: "Permission: Checking…")
+		status.font = .systemFont(ofSize: 13, weight: .medium)
+		status.frame = NSRect(x: 24, y: 476, width: width - 48, height: 38)
+		content.addSubview(status)
+		self.statusLabel = status
+
+		let spinner = NSProgressIndicator(frame: NSRect(x: width - 44, y: 478, width: 20, height: 20))
+		spinner.style = .spinning
+		spinner.controlSize = .small
+		spinner.isDisplayedWhenStopped = false
+		content.addSubview(spinner)
+		self.spinner = spinner
+
+		let divider = NSBox(frame: NSRect(x: 24, y: 462, width: width - 48, height: 1))
+		divider.boxType = .separator
+		content.addSubview(divider)
+
+		let howHeading = NSTextField(labelWithString: "How to allow access")
+		howHeading.font = .systemFont(ofSize: 13, weight: .semibold)
+		howHeading.frame = NSRect(x: 24, y: 436, width: width - 48, height: 18)
+		content.addSubview(howHeading)
+		self.howHeading = howHeading
+
+		let steps = NSTextField(wrappingLabelWithString: """
+		1. Open System Settings → Privacy & Security → System & App Protection Override.
+		2. Click +, then choose Recently Requested → macOS Notification Settings Automator (or Choose App…).
+		3. Choose Override System Protections (not Choose Apps), then confirm.
+		4. Return here. Applying starts automatically once access is approved.
+		""")
+		steps.font = .systemFont(ofSize: 11.5)
+		steps.frame = NSRect(x: 24, y: 346, width: width - 48, height: 84)
+		content.addSubview(steps)
+		self.steps = steps
+
+		let modeHeading = NSTextField(labelWithString: "What to apply")
+		modeHeading.font = .systemFont(ofSize: 13, weight: .semibold)
+		modeHeading.frame = NSRect(x: 24, y: 436, width: width - 48, height: 18)
+		modeHeading.isHidden = true
+		content.addSubview(modeHeading)
+		self.modeHeading = modeHeading
+
+		let modePopup = NSPopUpButton(frame: NSRect(x: 24, y: 398, width: 280, height: 28), pullsDown: false)
+		modePopup.addItems(withTitles: modeLabels)
+		modePopup.selectItem(at: 0)
+		modePopup.target = self
+		modePopup.action = #selector(modeChanged(_:))
+		modePopup.isHidden = true
+		content.addSubview(modePopup)
+		self.modePopup = modePopup
+
+		let modeDetail = NSTextField(wrappingLabelWithString: modeDetails[0])
+		modeDetail.font = .systemFont(ofSize: 11)
+		modeDetail.textColor = .secondaryLabelColor
+		modeDetail.frame = NSRect(x: 24, y: 360, width: width - 48, height: 34)
+		modeDetail.isHidden = true
+		content.addSubview(modeDetail)
+		self.modeDetail = modeDetail
+
+		let divider2 = NSBox(frame: NSRect(x: 24, y: 340, width: width - 48, height: 1))
+		divider2.boxType = .separator
+		content.addSubview(divider2)
+
+		let settingsHeading = NSTextField(labelWithString: "Notification settings progress")
+		settingsHeading.font = .systemFont(ofSize: 13, weight: .semibold)
+		settingsHeading.frame = NSRect(x: 24, y: 316, width: width - 48, height: 18)
+		content.addSubview(settingsHeading)
+
+		let summary = NSTextField(wrappingLabelWithString: "Checking notification settings…")
+		summary.font = .systemFont(ofSize: 12)
+		summary.frame = NSRect(x: 24, y: 252, width: width - 48, height: 60)
+		content.addSubview(summary)
+		self.settingsSummary = summary
+
+		let progress = NSTextField(wrappingLabelWithString: "Ready to apply.")
+		progress.font = .systemFont(ofSize: 12)
+		progress.frame = NSRect(x: 24, y: 190, width: width - 48, height: 56)
+		progress.isHidden = true
+		content.addSubview(progress)
+		self.progressLabel = progress
+
+		let bar = NSProgressIndicator(frame: NSRect(x: 24, y: 168, width: width - 48, height: 12))
+		bar.style = .bar
+		bar.isIndeterminate = false
+		bar.minValue = 0
+		bar.maxValue = 1
+		bar.isHidden = true
+		content.addSubview(bar)
+		self.progressBar = bar
+
+		let footer = NSTextField(wrappingLabelWithString: "Closing this window won't stop the helper. Open the app again to show this window.")
+		footer.font = .systemFont(ofSize: 11)
+		footer.textColor = .secondaryLabelColor
+		footer.frame = NSRect(x: 24, y: 92, width: width - 48, height: 34)
+		content.addSubview(footer)
+		self.footerLabel = footer
+
+		let apply = NSButton(title: "Apply changes", target: self, action: #selector(applySettingsClicked(_:)))
+		apply.frame = NSRect(x: 24, y: 34, width: 220, height: 36)
+		apply.bezelStyle = .rounded
+		apply.font = .systemFont(ofSize: 13, weight: .medium)
+		apply.keyEquivalent = "\r"
+		apply.isHidden = true
+		content.addSubview(apply)
+		self.applyButton = apply
+
+		let open = NSButton(title: "Open Privacy & Security", target: self, action: #selector(openPrivacySecurity))
+		open.frame = NSRect(x: 24, y: 34, width: 190, height: 32)
+		open.bezelStyle = .rounded
+		content.addSubview(open)
+		self.openButton = open
+
+		let check = NSButton(title: "Check Again", target: self, action: #selector(checkAgain))
+		check.frame = NSRect(x: 222, y: 34, width: 120, height: 32)
+		check.bezelStyle = .rounded
+		content.addSubview(check)
+		self.checkButton = check
+
+		window.contentView = content
+		return window
+	}
+}
+
+let app = NSApplication.shared
+let appDelegate = AppDelegate()
+app.delegate = appDelegate
+app.setActivationPolicy(.accessory)
+withExtendedLifetime(appDelegate) {
+	app.run()
 }

@@ -17,11 +17,11 @@ LIVE = os.path.expanduser(
 )
 LEGACY = os.path.expanduser("~/Library/Preferences/com.apple.ncprefs.plist")
 BACKUP_ROOT = os.path.expanduser(
-	"~/Library/Application Support/Notification Settings Helper/backups"
+	"~/Library/Application Support/macOS Notification Settings Automator/backups"
 )
 
 STATE_PATH = os.path.expanduser(
-	"~/Library/Application Support/Notification Settings Helper/state.json"
+	"~/Library/Application Support/macOS Notification Settings Automator/state.json"
 )
 
 CAPABILITY_LIMITED = {"com.apple.shortcuts", "com.google.Chrome", "com.apple.iChat"}
@@ -57,6 +57,13 @@ STORES = (("live", LIVE), ("legacy", LEGACY))
 def load(path):
 	with open(path, "rb") as handle:
 		return plistlib.load(handle)
+
+
+def load_readable(path):
+	try:
+		return load(path)
+	except (PermissionError, OSError):
+		return None
 
 
 def write_store(path, data):
@@ -111,7 +118,10 @@ def current_apps(include_hidden):
 	for label, path in STORES:
 		if not os.path.exists(path):
 			continue
-		for app in load(path).get("apps", []):
+		data = load_readable(path)
+		if data is None:
+			continue
+		for app in data.get("apps", []):
 			bundle = app.get("bundle-id")
 			if not bundle:
 				continue
@@ -132,7 +142,10 @@ def divergent_apps(filters, include_hidden, visible_only=True):
 	for label, path in STORES:
 		if not os.path.exists(path):
 			continue
-		for app in select_apps(load(path).get("apps", []), filters, include_hidden):
+		data = load_readable(path)
+		if data is None:
+			continue
+		for app in select_apps(data.get("apps", []), filters, include_hidden):
 			bundle = app.get("bundle-id")
 			if visible_only:
 				if bundle in CAPABILITY_LIMITED:

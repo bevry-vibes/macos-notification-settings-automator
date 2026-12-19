@@ -1,7 +1,8 @@
 import argparse, atexit, json, os, shutil, subprocess, sys, time
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from ui_client import send, nodes, press
-STATE_PATH = os.path.expanduser("~/Library/Application Support/Notification Settings Helper/state.json")
+STATE_PATH = os.path.expanduser("~/Library/Application Support/macOS Notification Settings Automator/state.json")
+PROGRESS_PATH = os.path.expanduser("~/Library/Application Support/macOS Notification Settings Automator/ui-progress.json")
 OPEN_WAIT = 0.7
 PAGE_RETRY_WAIT = 0.5
 TOGGLE_WAIT = 0.25
@@ -19,6 +20,29 @@ LABELS = {
 	'previews': 'Show previews',
 	'grouping': 'Notification grouping',
 }
+
+
+def write_progress(**fields):
+	data = {"updated_at": time.time()}
+	data.update(fields)
+	try:
+		os.makedirs(os.path.dirname(PROGRESS_PATH), exist_ok=True)
+		tmp = PROGRESS_PATH + ".tmp"
+		with open(tmp, "w", encoding="utf-8") as handle:
+			json.dump(data, handle, indent=2)
+			handle.write(chr(10))
+		os.replace(tmp, PROGRESS_PATH)
+	except Exception:
+		pass
+
+
+def announce(text, timeout=15):
+	if not shutil.which("say-voice"):
+		return
+	try:
+		subprocess.run(["say-voice", text], check=False, timeout=timeout)
+	except Exception:
+		pass
 
 
 def load_state():
@@ -118,12 +142,27 @@ def set_style(dry=False):
 		return False
 	if dry:
 		return 'would-change'
-	click_node(pers)
+	# Per-target access under System & App Protection Override allows AXPress but not synthetic clicks on macOS 27.3.
+	press(pers)
+	time.sleep(TOGGLE_WAIT)
+	pers2 = find_desc('Persistent', 'AXRadioButton')
+	if pers2 and value(pers2) == 1:
+		return True
+	click_node(pers2 or pers)
 	time.sleep(0.35)
 	return True
 
 
 def rows():
+	wins = send({'cmd': 'windows'}).get('windows', [])
+	if not wins:
+		return []
+	win = wins[0]
+	wp = win.get('pos') or {}
+	ws = win.get('size') or {}
+	wx, wy = wp.get('x', 0), wp.get('y', 0)
+	ww, wh = ws.get('w', 0), ws.get('h', 0)
+	left = wx + ww * 0.25
 	out = []
 	for n in nodes():
 		desc = n.get('desc')
@@ -135,7 +174,13 @@ def rows():
 			continue
 		p = n.get('pos')
 		s = n.get('size')
-		if not p or not s or p.get('x', 0) <= 400 or s.get('h', 0) < 50 or p.get('y', 0) < 1100:
+		if not p or not s:
+			continue
+		# The list is virtualized: rows below the fold are in the AX tree with
+		# off-window y positions and AXPress opens them without scrolling.
+		if p.get('x', 0) < left:
+			continue
+		if s.get('h', 0) < 30:
 			continue
 		out.append(n)
 	out.sort(key=lambda n: (n.get('pos') or {}).get('y', 0))
@@ -214,8 +259,15 @@ def main():
 	parser.add_argument('--names-file', default=None)
 	parser.add_argument('--quiet', action='store_true')
 	args = parser.parse_args()
+	started_at = time.time()
+	base_progress = {"mode": args.mode, "pid": os.getpid(), "started_at": started_at}
+	write_progress(status="starting", total=0, completed=0, changes=0, failures=0, current="",
+				   message="Preparing UI pass", **base_progress)
 	if screen_locked():
-		print('the screen is locked; unlock the Mac and run this again', file=sys.stderr)
+		msg = 'the screen is locked; unlock the Mac and run this again'
+		write_progress(status="failed", total=0, completed=0, changes=0, failures=0, current="",
+					   message=msg, finished_at=time.time(), **base_progress)
+		print(msg, file=sys.stderr)
 		return 1
 	skip = [x.strip().lower() for x in args.skip.split(',') if x.strip()]
 	if not args.dry_run and shutil.which('caffeinate'):
@@ -225,10 +277,25 @@ def main():
 		for _ in range(3):
 			subprocess.run(['afplay', '/System/Library/Sounds/Glass.aiff'], check=False)
 			time.sleep(1)
-		if shutil.which('say-voice'):
-			subprocess.run(['say-voice', 'Continuing the notification settings. Do not use the machine.'], check=False)
+		announce('Continuing the notification settings. Do not use the machine.')
+	if not args.dry_run:
+		current = send({'cmd': 'windows'})
+		if not current.get('ok') or not current.get('windows'):
+			write_progress(status="starting", total=0, completed=0, changes=0, failures=0, current="System Settings",
+						   message="Opening System Settings", **base_progress)
+			subprocess.run(['open', '-a', 'System Settings'], check=False)
+			for _ in range(30):
+				time.sleep(0.5)
+				current = send({'cmd': 'windows'})
+				if current.get('ok') and current.get('windows'):
+					break
 	send({'cmd': 'activate'})
-	side = find_desc('Notifications', 'AXButton')
+	side = None
+	for _ in range(20):
+		side = find_desc('Notifications', 'AXButton')
+		if side:
+			break
+		time.sleep(0.5)
 	if side:
 		press(side)
 		time.sleep(1.0)
@@ -236,8 +303,15 @@ def main():
 	done_names = set()
 	changes_count = 0
 	failures = []
+	row_list = rows()
+	if not args.dry_run:
+		for _ in range(20):
+			if row_list:
+				break
+			time.sleep(0.5)
+			row_list = rows()
 	initial = []
-	for r in rows():
+	for r in row_list:
 		name = str(r.get('desc', '')).rsplit(', ', 1)[0]
 		if args.only and args.only.lower() not in name.lower():
 			continue
@@ -268,13 +342,19 @@ def main():
 		mode_names &= names
 	allowed = mode_names if allowed is None else allowed & mode_names
 	if not allowed:
+		write_progress(status="done", total=0, completed=0, changes=0, failures=0, current="",
+					   message="Nothing to do", finished_at=time.time(), **base_progress)
 		print('nothing to do')
 		return 0
 	total = len([1 for _, name in initial if allowed is None or name in allowed])
 	i = 0
+	stopped_reason = None
+	write_progress(status="running", total=total, completed=0, changes=0, failures=0, current="",
+				   message="Starting sweep", **base_progress)
 	while True:
 		if screen_locked():
 			print('the screen is locked; stopping', file=sys.stderr)
+			stopped_reason = 'screen locked'
 			break
 		current = []
 		for r in rows():
@@ -302,6 +382,8 @@ def main():
 		i += 1
 		desc = r.get('desc')
 		print(f'{i}/{total} {desc}', flush=True)
+		write_progress(status="running", total=total, completed=i - 1, changes=changes_count,
+					   failures=len(failures), current=desc, message=f'{i}/{total} {desc}', **base_progress)
 		press(r)
 		time.sleep(OPEN_WAIT)
 		if not page_name():
@@ -316,6 +398,8 @@ def main():
 			print(f'{i}/{total} no-page {desc}', flush=True)
 			failures.append(desc)
 			processed[name] = max(processed.get(name, 0), idx + 1)
+			write_progress(status="running", total=total, completed=i, changes=changes_count,
+						   failures=len(failures), current=desc, message=f'{i}/{total} {desc} -> no page', **base_progress)
 			go_back()
 			continue
 		changes = process(dry=args.dry_run)
@@ -326,6 +410,8 @@ def main():
 		processed[name] = max(processed.get(name, 0), idx + 1)
 		go_back()
 		time.sleep(ROW_WAIT)
+		write_progress(status="running", total=total, completed=i, changes=changes_count,
+					   failures=len(failures), current=desc, message=f'{i}/{total} {desc} -> {changes}', **base_progress)
 	if not args.dry_run:
 		if args.mode == 'complete' and not args.only and not args.from_name and not args.skip:
 			state['version'] = 1
@@ -338,12 +424,27 @@ def main():
 	print(f'done changes={changes_count} failures={len(failures)}', flush=True)
 	if failures:
 		print('failures: ' + '; '.join(failures), flush=True)
+	if stopped_reason:
+		write_progress(status="failed", total=total, completed=i, changes=changes_count, failures=len(failures),
+					   current="", message=f'Stopped: {stopped_reason}', finished_at=time.time(), **base_progress)
+	elif failures:
+		write_progress(status="done", total=total, completed=i, changes=changes_count, failures=len(failures),
+					   current="", message=f'Finished with {len(failures)} failure(s)', finished_at=time.time(), **base_progress)
+	else:
+		write_progress(status="done", total=total, completed=i, changes=changes_count, failures=len(failures),
+					   current="", message='Finished', finished_at=time.time(), **base_progress)
 	if not args.dry_run and not args.quiet:
 		subprocess.run(['afplay', '/System/Library/Sounds/Glass.aiff'], check=False)
 		subprocess.run(['afplay', '/System/Library/Sounds/Ping.aiff'], check=False)
-		if shutil.which('say-voice'):
-			subprocess.run(['say-voice', 'Finished applying notification settings.'], check=False)
+		announce('Finished applying notification settings.')
+	return 1 if stopped_reason else 0
 
 
 if __name__ == '__main__':
-	main()
+	try:
+		sys.exit(main() or 0)
+	except SystemExit:
+		raise
+	except Exception as exc:
+		write_progress(status="failed", message=f'UI pass crashed: {exc}', finished_at=time.time(), pid=os.getpid())
+		raise
