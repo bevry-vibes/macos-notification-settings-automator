@@ -66,9 +66,6 @@ docs/
 !docs/
 !docs/**
 
-# Local build output.
-build/
-
 # Python caches.
 __pycache__/
 *.pyc
