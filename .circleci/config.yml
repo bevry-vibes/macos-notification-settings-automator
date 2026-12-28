@@ -1,0 +1,89 @@
+version: 2.1
+
+jobs:
+  swift:
+    macos:
+      xcode: 27.3.0
+    resource_class: m4pro.medium
+    environment:
+      DEVELOPER_DIR: /Applications/Xcode-27.3.app/Contents/Developer
+    steps:
+      - checkout
+      - run:
+          name: toolchain
+          command: swift --version
+      - run:
+          name: build helper
+          command: swift build -c release --product NotificationSettingsHelper
+
+  release:
+    macos:
+      xcode: 27.3.0
+    resource_class: m4pro.medium
+    environment:
+      DEVELOPER_DIR: /Applications/Xcode-27.3.app/Contents/Developer
+    steps:
+      - checkout
+      - run:
+          name: Fetch tags and checkout macos-tcc
+          command: |
+            git fetch --force --tags origin
+            git clone --depth 1 https://github.com/bevry-vibes/macos-tcc.git "$HOME/macos-tcc"
+      - run:
+          name: extract release notes
+          command: |
+            git cat-file -p "$CIRCLE_TAG" > tag-object.txt
+            python3 - <<'PY'
+            from pathlib import Path
+            text = Path("tag-object.txt").read_text()
+            body = text.split("\n\n", 1)[1]
+            marker = "\n-----BEGIN SSH SIGNATURE-----"
+            if marker in body:
+                body = body.split(marker, 1)[0]
+            body = body.strip() + "\n"
+            if not body.startswith("## What's changed"):
+                raise SystemExit("release tag is missing notes")
+            Path("release-notes.md").write_text(body)
+            PY
+      - run:
+          name: build helper
+          command: |
+            MACOS_TCC_DIR="$HOME/macos-tcc" scripts/build-helper.sh
+      - run:
+          name: package app
+          command: |
+            cd build
+            ditto -c -k --keepParent "macOS Notification Settings Automator.app" "macOS-Notification-Settings-Automator.zip"
+            shasum -a 256 "macOS-Notification-Settings-Automator.zip" > "macOS-Notification-Settings-Automator.zip.sha256"
+      - run:
+          name: Install GitHub CLI 2.108.0
+          command: |
+            mkdir -p "$HOME/.local/gh"
+            curl -fsSL https://github.com/cli/cli/releases/download/v2.108.0/gh_2.108.0_macOS_arm64.zip -o "$HOME/gh.zip"
+            unzip -q "$HOME/gh.zip" -d "$HOME/.local/gh"
+            rm "$HOME/gh.zip"
+            echo 'export PATH="$HOME/.local/gh/gh_2.108.0_macOS_arm64/bin:$PATH"' >> "$BASH_ENV"
+      - run:
+          name: publish
+          command: |
+            set -euo pipefail
+            assets=(
+              build/macOS-Notification-Settings-Automator.zip
+              build/macOS-Notification-Settings-Automator.zip.sha256
+            )
+            if ! gh release view "$CIRCLE_TAG" >/dev/null 2>&1; then
+              gh release create "$CIRCLE_TAG" --title "$CIRCLE_TAG" --notes-file release-notes.md "${assets[@]}" || true
+            fi
+            gh release upload "$CIRCLE_TAG" "${assets[@]}" --clobber
+
+workflows:
+  ci:
+    when: 'not (pipeline.git.tag != "")'
+    jobs:
+      - swift
+  release:
+    when: 'pipeline.git.tag != "" and (pipeline.git.tag matches /^v.*/)'
+    jobs:
+      - release:
+          context: github-release
+          filters: 'pipeline.git.tag != "" and (pipeline.git.tag matches /^v.*/)'
