@@ -153,7 +153,7 @@ The [say-voice](https://github.com/bevry-vibes/say-voice) tool speaks the action
 ## development
 
 - Build with `scripts/build-helper.sh`. Install with `scripts/install-helper.sh`.
-- The build uses SwiftPM and the shared `macos-tcc` package. It uses `BEVRY_SIGN_IDENTITY` when set, then the shared `Bevry Self-Signing` identity created by `../macos-tcc/scripts/make-signing-identity.sh`, then ad-hoc signing with a warning.
+- The build uses SwiftPM, the shared `macos-tcc` package, and macos-tcc's helper-app packaging and signing scripts. Follow [macos-tcc](https://github.com/bevry-vibes/macos-tcc) for signing identity and helper-app rules.
 - Read [DESIGN.md](DESIGN.md) for the architecture, verified flag bits, and decision register. Read [docs/preferences.md](docs/preferences.md) for the preference reference.
 - Read [apps/NotificationSettingsHelper/README.md](apps/NotificationSettingsHelper/README.md) for the helper protocol.
 - CI runs Python compilation, shell syntax checks, and a Swift build on macOS.

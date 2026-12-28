@@ -2,17 +2,16 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
+MACOS_TCC_DIR=${MACOS_TCC_DIR:-$ROOT/../macos-tcc}
 APP_NAME="macOS Notification Settings Automator"
 LEGACY="$HOME/Applications/Notification Settings Helper.app"
 SOURCE="$ROOT/build/$APP_NAME.app"
 DEST="$HOME/Applications/$APP_NAME.app"
-LSREGISTER=/System/Library/Frameworks/CoreServices.framework/Frameworks/LaunchServices.framework/Support/lsregister
 
 "$ROOT/scripts/build-helper.sh"
 mkdir -p "$HOME/Applications"
-rm -rf "$DEST" "$LEGACY"
-cp -R "$SOURCE" "$DEST"
-"$LSREGISTER" -f "$DEST"
+rm -rf "$LEGACY"
+"$MACOS_TCC_DIR/scripts/install-helper-app.sh" "$SOURCE" --no-open
 
 # Record where the local scripts and the Python that runs them live, so the
 # status window can start the UI pass and report its progress.

@@ -2,8 +2,8 @@
 
 | script | purpose |
 | --- | --- |
-| `build-helper.sh` | build and sign `macOS Notification Settings Automator.app` into `build/` |
-| `install-helper.sh` | build, install to `~/Applications`, register, and open the helper |
+| `build-helper.sh` | build `macOS Notification Settings Automator.app` into `build/` through macos-tcc's `build-helper-app.sh` |
+| `install-helper.sh` | build, install through macos-tcc's `install-helper-app.sh`, write the helper config, and open the helper |
 | `configure-notifications.py` | report, apply, verify, and restore the notification state |
 | `run.py` | run complete, new, or divergent modes from the CLI |
 | `app-apply.py` | run the same modes from the helper window using readable preferences when the live store is protected |

@@ -26,7 +26,7 @@ this process is documented in the upstream repo's [local tweaks pattern](https:/
 ## project rules
 
 - Request System & App Protection Override only for `macOS Notification Settings Automator.app`. Never request it for a terminal, Ghostty, or OpenCode. On macOS 27.3 the pane is System & App Protection Override; on earlier macOS it is Accessibility.
-- Use `macos-tcc` for permission status and requests. Do not call `AXIsProcessTrusted` directly.
+- Use `macos-tcc` for permission status and requests, helper-app packaging, signing, and install. Do not call `AXIsProcessTrusted` directly or duplicate the macos-tcc scripts. Scripts use the sibling clone at `../macos-tcc` or `MACOS_TCC_DIR`.
 - On macOS 27.3 or later, request targets `com.apple.systempreferences` and `com.apple.Notifications-Settings.extension` through `MacosTCC.accessibility(targets:)` and `MacosTCC.requestAccessibility(targets:)`. The preference-store tools need no grant. For the UI pass, the Notifications pane runs in a system extension that Choose Apps cannot select; grant Override System Protections only to this task-specific helper, never to Terminal or Ghostty.
 - Prefer `AXPress` over synthetic clicks. Per-target access does not permit synthetic input; the UI pass uses the helper broad override for clicks.
 - Pin Swift to the latest stable version through `Package.swift` and CI.

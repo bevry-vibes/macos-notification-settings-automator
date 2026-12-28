@@ -141,7 +141,7 @@ The helper writes the result atomically. The commands are `trust`, `windows`, `d
 
 `find` searches by text and role. `press` performs `AXPress`. `click` posts a true `CGEvent` mouse click at native screen coordinates. `type` posts Unicode key events.
 
-The helper is signed with the shared `Bevry Self-Signing` identity, created by `../macos-tcc/scripts/make-signing-identity.sh`. The build script uses `BEVRY_SIGN_IDENTITY` when set, then that identity, then ad-hoc signing with a warning.
+Helper packaging, signing, and install follow [macos-tcc](https://github.com/bevry-vibes/macos-tcc): the build script delegates to its `build-helper-app.sh` and `sign-helper-app.sh`, using `BEVRY_SIGN_IDENTITY` when set, then the shared `Bevry Self-Signing` identity, then ad-hoc signing with a warning. Do not duplicate those steps here.
 
 ## 4. Hard-won lessons and revisions
 

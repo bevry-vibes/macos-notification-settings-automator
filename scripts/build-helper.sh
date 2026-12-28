@@ -2,36 +2,20 @@
 set -eu
 
 ROOT=$(CDPATH= cd -- "$(dirname -- "$0")/.." && pwd)
-APP_NAME="macOS Notification Settings Automator"
-APP="$ROOT/build/$APP_NAME.app"
-PRODUCT="NotificationSettingsHelper"
-ICON="$ROOT/apps/NotificationSettingsHelper/AppIcon.icns"
-
-find_identity() {
-	# Created by ../macos-tcc/scripts/make-signing-identity.sh. The verbose
-	# find-identity list omits untrusted self-signed certs, so probe by name.
-	if [ -n "${BEVRY_SIGN_IDENTITY:-}" ]; then
-		printf '%s\n' "$BEVRY_SIGN_IDENTITY"
-		return
-	fi
-	if security find-certificate -c 'Bevry Self-Signing' -p >/dev/null 2>&1; then
-		printf '%s\n' 'Bevry Self-Signing'
-		return
-	fi
-	printf '%s\n' "-"
+MACOS_TCC_DIR=${MACOS_TCC_DIR:-$ROOT/../macos-tcc}
+[ -x "$MACOS_TCC_DIR/scripts/build-helper-app.sh" ] || {
+	echo "missing macos-tcc at $MACOS_TCC_DIR; set MACOS_TCC_DIR" >&2
+	exit 1
 }
-
-IDENTITY=$(find_identity)
+PRODUCT=NotificationSettingsHelper
 
 swift build --package-path "$ROOT" -c release --product "$PRODUCT"
 BIN_DIR=$(swift build --package-path "$ROOT" -c release --show-bin-path)
 
-rm -rf "$APP"
-mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-cp "$BIN_DIR/$PRODUCT" "$APP/Contents/MacOS/$PRODUCT"
-cp "$ROOT/apps/NotificationSettingsHelper/Info.plist" "$APP/Contents/Info.plist"
-cp "$ICON" "$APP/Contents/Resources/AppIcon.icns"
-codesign --force --sign "$IDENTITY" "$APP"
-
-printf 'built %s\n' "$APP"
-printf 'signed with %s\n' "$IDENTITY"
+"$MACOS_TCC_DIR/scripts/build-helper-app.sh" \
+	"$BIN_DIR/$PRODUCT" \
+	com.bevry.notification-settings-automator \
+	"macOS Notification Settings Automator" \
+	"$ROOT/apps/NotificationSettingsHelper/AppIcon.icns" \
+	1.0.0 \
+	"$ROOT/build"
